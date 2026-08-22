@@ -1,0 +1,45 @@
+[workspace]
+name = "xft"
+version = "0.1.0"
+edition = "2024"
+
+resolver = "2"
+members = [
+    "crates/ui-math",
+    "crates/ui-render",
+    "crates/ui-text",
+    "crates/ui-layout",
+    "crates/ui-core",
+    "crates/ui-app",
+]
+
+[workspace.dependencies]
+wgpu = "24"
+winit = "0.30"
+pollster = "0.3"
+
+glam = { version = "0.29", features=["bytemuck"] }
+bytemuck = { version = "1", features = ["derive"] }
+
+thiserror = "2"
+anyhow = "1"
+
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[package]
+name = "xft-examples"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[example]]
+name = "01_hello"
+path = "./examples/01_hello.rs"
+
+[dev-dependencies]
+tracing-subscriber = { workspace = true }
+anyhow = { workspace = true }
+winit = { workspace = true }
+wgpu = { workspace = true }
+ui-app = { path = "./crates/ui-app" }
