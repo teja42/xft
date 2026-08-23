@@ -33,13 +33,14 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-[[example]]
-name = "01_hello"
-path = "./examples/01_hello.rs"
-
 [dev-dependencies]
 tracing-subscriber = { workspace = true }
+tracing = { workspace = true }
 anyhow = { workspace = true }
 winit = { workspace = true }
 wgpu = { workspace = true }
+rand = "0.10.2"
+pollster = { workspace = true }
 ui-app = { path = "./crates/ui-app" }
+ui-render = { path = "./crates/ui-render" }
+ui-math = { path = "./crates/ui-math" }

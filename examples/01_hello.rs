@@ -6,7 +6,7 @@ pub fn main() -> anyhow::Result<()> {
         .init();
 
     let el = event_loop::EventLoop::new()?;
-    el.run_app(&mut ui_app::App::default())?;
+    el.run_app(&mut ui_app::app::App::default())?;
 
     Ok(())
 }

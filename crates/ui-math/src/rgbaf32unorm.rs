@@ -1,3 +1,7 @@
+use bytemuck::{Pod, Zeroable};
+
+#[repr(C)]
+#[derive(Debug, Copy, Clone, Pod, Zeroable)]
 pub struct Rgbaf32unorm {
     pub r: f32,
     pub g: f32,
