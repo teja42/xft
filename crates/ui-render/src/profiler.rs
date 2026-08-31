@@ -8,7 +8,7 @@ const NUM_READBACK_SLOTS: usize = 3;
 
 struct CpuProfiler {
     frame_time: [f32; 60],
-    frame_time_index: usize,
+    frame_time_index: std::sync::atomic::AtomicUsize,
     current_frame_begin: Instant,
 }
 
@@ -23,7 +23,7 @@ struct GpuProfiler {
     timestamp_readback_buffers_state: std::sync::RwLock<[ReadbackBufferState; NUM_READBACK_SLOTS]>,
     timestamp_query_set: wgpu::QuerySet,
     frame_time: [f32; 60],
-    frame_time_index: usize,
+    frame_time_index: std::sync::atomic::AtomicUsize,
     tx: std::sync::mpsc::Sender<usize>,
     rx: std::sync::mpsc::Receiver<usize>,
 }
@@ -86,7 +86,7 @@ impl Profiler {
                     timestamp_readback_buffers_state: std::sync::RwLock::new(std::array::from_fn(|_| ReadbackBufferState::Writable)),
                     timestamp_write_buffer,
                     frame_time: [0.0; 60],
-                    frame_time_index: 0,
+                    frame_time_index: 0.into(),
                     tx: channel.0,
                     rx: channel.1,
                 })
@@ -98,7 +98,7 @@ impl Profiler {
             gpu: gpu_profiler,
             cpu: CpuProfiler {
                 frame_time: [0.0f32; 60],
-                frame_time_index: 0,
+                frame_time_index: 0.into(),
                 current_frame_begin: Instant::now(),
             },
         }
@@ -113,12 +113,12 @@ impl Profiler {
         let frame_time = end - self.cpu.current_frame_begin;
         let frame_time_ms = frame_time.as_nanos() as f32 / (10u32.pow(6) as f32);
 
-        if self.cpu.frame_time_index >= 60 {
-            self.cpu.frame_time_index = 0;
-        }
-
-        self.cpu.frame_time[self.cpu.frame_time_index] = frame_time_ms;
-        self.cpu.frame_time_index += 1;
+        let index = self.cpu.frame_time_index.update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |index| (index + 1) % 60
+        );
+        self.cpu.frame_time[index] = frame_time_ms;
     }
 
     pub fn get_query_set(&self) -> &wgpu::QuerySet {
@@ -186,17 +186,17 @@ impl Profiler {
             let ns_per_tick = queue.get_timestamp_period();
             let time_taken_ns = num_ticks as f32 * ns_per_tick;
             let frame_time_ms = time_taken_ns / (10u32.pow(6) as f32);
+            let frame_time_index = gpu.frame_time_index.update(
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+                |index| (index + 1) % 60
+            );
 
-            if gpu.frame_time_index >= 60 {
-                gpu.frame_time_index = 0;
-            }
-
-            gpu.frame_time[gpu.frame_time_index] = frame_time_ms;
-            gpu.frame_time_index += 1;
+            gpu.frame_time[frame_time_index] = frame_time_ms;
 
             drop(mr);
             read_buffers[index].unmap();       
-            read_buffers_state[index] = ReadbackBufferState::Writable;     
+            read_buffers_state[index] = ReadbackBufferState::Writable;
         }
     }
 
