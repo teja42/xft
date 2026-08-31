@@ -54,9 +54,16 @@ impl Renderer {
             .find(|f| f.is_srgb())
             .unwrap_or(formats[0]);
 
+        let has_timestamp_feature = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let mut features = wgpu::Features::default();
+
+        if has_timestamp_feature {
+            features = features.union(wgpu::Features::TIMESTAMP_QUERY);
+        }
+
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor{
             label: Some(&String::from("default-device")),
-            required_features: wgpu::Features::default(),
+            required_features: features,
             required_limits: wgpu::Limits::default(),
             memory_hints: wgpu::MemoryHints::Performance,
         }, None))

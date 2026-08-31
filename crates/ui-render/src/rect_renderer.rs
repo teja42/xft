@@ -1,5 +1,3 @@
-use std::thread::scope;
-
 use bytemuck::{Pod, Zeroable, bytes_of};
 use wgpu::util::DeviceExt;
 
