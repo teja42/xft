@@ -236,11 +236,11 @@ impl Profiler {
     
             let avg = sum / 60.0;
         
-            format!("gpu frame time: {:.2} ms", avg)
+            format!("gpu ms: {:.2} ms", avg)
         } else {
-            format!("gpu frame time: n/a")
+            format!("gpu ms: n/a")
         };
 
-        format!("cpu frame time: {:.2} ms | {}", cpu_time, gpu_time)
+        format!("cpu ms: {:.2} ms | {}", cpu_time, gpu_time)
     }
 }

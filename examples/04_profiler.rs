@@ -103,7 +103,7 @@ impl GpuState {
             format,
             width:  size.width,
             height: size.height,
-            present_mode: wgpu::PresentMode::Immediate,
+            present_mode: wgpu::PresentMode::AutoVsync,
             alpha_mode:   wgpu::CompositeAlphaMode::Auto,
             view_formats: vec![],
             desired_maximum_frame_latency: 1,
@@ -211,7 +211,6 @@ impl GpuState {
         }
 
         self.queue.submit([encoder.finish()]);
-        frame.present();
 
         if use_timestamp {
             let data = timestamp_write_data.unwrap();
@@ -221,8 +220,9 @@ impl GpuState {
             });
         }
 
-        self.device.poll(wgpu::Maintain::Poll);
         profiler.cpu_frame_end();
+        frame.present();
+        self.device.poll(wgpu::Maintain::Poll);
         true
     }
 }
