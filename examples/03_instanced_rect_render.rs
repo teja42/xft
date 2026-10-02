@@ -1,5 +1,8 @@
 use std::{sync::Arc, time::Instant};
 
+use rand::{self};
+use tracing::{error, info, warn};
+use wgpu::SurfaceError;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -7,11 +10,8 @@ use winit::{
     event_loop::{ActiveEventLoop, EventLoop},
     window::Window,
 };
-use wgpu::SurfaceError;
-use tracing::{error, info, warn};
-use rand;
 
-use ui_math::{ScaledPixel, Point};
+use ui_math::{Corner, Point, ScaledPixel};
 use ui_render::{RectRenderer, Scene, SceneRect};
 
 // ── Tiny inline FPS smoother ──────────────────────────────────────────────────
@@ -23,7 +23,10 @@ struct FpsCounter {
 
 impl FpsCounter {
     fn new() -> Self {
-        Self { last: Instant::now(), smoothed: 0.0 }
+        Self {
+            last: Instant::now(),
+            smoothed: 0.0,
+        }
     }
 
     /// Returns the current smoothed FPS estimate.
@@ -41,7 +44,7 @@ impl FpsCounter {
     }
 }
 
-fn build_scene(width: f32, height: f32, t: u64) -> Vec<SceneRect> {
+fn build_scene(width: f32, height: f32, _t: u64) -> Vec<SceneRect> {
     let rect_width = 5.0f32;
     let num_cols = (width / rect_width).floor();
     let num_rows = (2_000.0f32 / num_cols).floor();
@@ -51,30 +54,36 @@ fn build_scene(width: f32, height: f32, t: u64) -> Vec<SceneRect> {
     info!("num_instances = {}", num_instances);
 
     let cols = num_cols as u32;
-    (0..num_instances).map(|i| {
-        let col = i % cols;
-        let row = i / cols;
-        SceneRect {
-            origin: Point::new(ScaledPixel(col as f32 * rect_width), ScaledPixel(row as f32 * rect_height)),
-            width: ScaledPixel(rect_width),
-            height: ScaledPixel(rect_height),
-            color: ui_math::Rgbaf32unorm {
-                r: rand::random_range(0.0..1.0),
-                g: rand::random_range(0.0..1.0),
-                b: rand::random_range(0.0..1.0),
-                a: 1.0,
-            },
-        } 
-    }).collect()
+    (0..num_instances)
+        .map(|i| {
+            let col = i % cols;
+            let row = i / cols;
+            SceneRect {
+                origin: Point::new(
+                    ScaledPixel(col as f32 * rect_width),
+                    ScaledPixel(row as f32 * rect_height),
+                ),
+                width: ScaledPixel(rect_width),
+                height: ScaledPixel(rect_height),
+                color: ui_math::Rgbaf32unorm {
+                    r: rand::random_range(0.0..1.0),
+                    g: rand::random_range(0.0..1.0),
+                    b: rand::random_range(0.0..1.0),
+                    a: 1.0,
+                },
+                radii: Corner::<ScaledPixel>::uniform(ScaledPixel(0.0)),
+            }
+        })
+        .collect()
 }
 
 struct GpuState {
-    window:         Arc<Window>,
-    device:         wgpu::Device,
-    queue:          wgpu::Queue,
-    surface:        wgpu::Surface<'static>,
+    window: Arc<Window>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    surface: wgpu::Surface<'static>,
     surface_config: wgpu::SurfaceConfiguration,
-    rect_renderer:  RectRenderer,
+    rect_renderer: RectRenderer,
 }
 
 impl GpuState {
@@ -91,13 +100,11 @@ impl GpuState {
             .map_err(|e| error!("surface creation failed: {e}"))
             .ok()?;
 
-        let adapter = pollster::block_on(instance.request_adapter(
-            &wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
-            },
-        ))?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+        }))?;
 
         let (device, queue) = pollster::block_on(adapter.request_device(
             &wgpu::DeviceDescriptor {
@@ -111,41 +118,61 @@ impl GpuState {
         .map_err(|e| error!("device request failed: {e}"))
         .ok()?;
 
-        let caps   = surface.get_capabilities(&adapter);
-        let format = caps.formats.iter().copied()
+        let caps = surface.get_capabilities(&adapter);
+        let format = caps
+            .formats
+            .iter()
+            .copied()
             .find(|f| f.is_srgb())
             .unwrap_or(caps.formats[0]);
 
         let surface_config = wgpu::SurfaceConfiguration {
-            usage:  wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
-            width:  size.width,
+            width: size.width,
             height: size.height,
             present_mode: wgpu::PresentMode::AutoVsync,
-            alpha_mode:   wgpu::CompositeAlphaMode::Auto,
+            alpha_mode: wgpu::CompositeAlphaMode::Auto,
             view_formats: vec![],
             desired_maximum_frame_latency: 1,
         };
         surface.configure(&device, &surface_config);
 
-        let rect_renderer = RectRenderer::new(&device, &queue, size.width as f32, size.height as f32, format);
+        let rect_renderer = RectRenderer::new(
+            &device,
+            &queue,
+            size.width as f32,
+            size.height as f32,
+            format,
+        );
         let instances = build_scene(size.width as f32, size.height as f32, 0u64);
 
         instances.into_iter().for_each(|ri| {
             scene.rect(ri);
         });
 
-        Some(Self { window, device, queue, surface, surface_config, rect_renderer })
+        Some(Self {
+            window,
+            device,
+            queue,
+            surface,
+            surface_config,
+            rect_renderer,
+        })
     }
 
     fn resize(&mut self, new_size: PhysicalSize<u32>) {
         if new_size.width == 0 || new_size.height == 0 {
             return;
         }
-        self.surface_config.width  = new_size.width;
+        self.surface_config.width = new_size.width;
         self.surface_config.height = new_size.height;
         self.surface.configure(&self.device, &self.surface_config);
-        self.rect_renderer.update_screen_size(&self.queue, new_size.width as f32, new_size.height as f32);
+        self.rect_renderer.update_screen_size(
+            &self.queue,
+            new_size.width as f32,
+            new_size.height as f32,
+        );
     }
 
     /// Returns `false` on a fatal error (caller should exit the event loop).
@@ -163,7 +190,10 @@ impl GpuState {
 
         scene.clear();
 
-        let size = (self.surface_config.width as f32, self.surface_config.height as f32);
+        let size = (
+            self.surface_config.width as f32,
+            self.surface_config.height as f32,
+        );
         let instances = build_scene(size.0, size.1, t as u64);
         instances.into_iter().for_each(|i| {
             scene.rect(i);
@@ -189,9 +219,11 @@ impl GpuState {
         };
 
         let view = frame.texture.create_view(&Default::default());
-        let mut encoder = self.device.create_command_encoder(
-            &wgpu::CommandEncoderDescriptor { label: Some("quads-enc") },
-        );
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("quads-enc"),
+            });
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -200,7 +232,7 @@ impl GpuState {
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load:  wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -219,11 +251,11 @@ impl GpuState {
 }
 
 struct QuadsApp {
-    state:   Option<GpuState>,
+    state: Option<GpuState>,
     scene: Scene,
-    start:   Instant,
-    fps:     FpsCounter,
-    frame:   u64,
+    start: Instant,
+    fps: FpsCounter,
+    frame: u64,
 }
 
 impl Default for QuadsApp {
@@ -232,7 +264,7 @@ impl Default for QuadsApp {
             state: None,
             scene: Scene::new(),
             start: Instant::now(),
-            fps:   FpsCounter::new(),
+            fps: FpsCounter::new(),
             frame: 0,
         }
     }
@@ -251,7 +283,7 @@ impl ApplicationHandler for QuadsApp {
 
         match GpuState::new(Arc::clone(&window), &mut self.scene) {
             Some(s) => self.state = Some(s),
-            None    => event_loop.exit(),
+            None => event_loop.exit(),
         }
     }
 
@@ -274,7 +306,10 @@ impl ApplicationHandler for QuadsApp {
                 self.frame = self.frame.wrapping_add(1);
                 let t = self.start.elapsed().as_secs_f64();
 
-                let alive = self.state.as_mut().map_or(false, |s| s.render(&mut self.scene, t));
+                let alive = self
+                    .state
+                    .as_mut()
+                    .map_or(false, |s| s.render(&mut self.scene, t));
                 if !alive {
                     event_loop.exit();
                     return;
@@ -285,9 +320,7 @@ impl ApplicationHandler for QuadsApp {
                 let fps = self.fps.tick();
                 if self.frame % 30 == 0 {
                     if let Some(s) = self.state.as_ref() {
-                        s.window.set_title(&format!(
-                            "10 000 rects | {fps:.0} FPS"
-                        ));
+                        s.window.set_title(&format!("10 000 rects | {fps:.0} FPS"));
                     }
                 }
             }

@@ -1,6 +1,6 @@
-use std::slice::{IterMut, Iter};
+use std::slice::{Iter, IterMut};
 
-use ui_math::{Point, Rgbaf32unorm, ScaledPixel};
+use ui_math::{Corner, Point, Rgbaf32unorm, ScaledPixel};
 
 #[derive(Copy, Clone, Debug)]
 pub struct SceneRect {
@@ -8,6 +8,7 @@ pub struct SceneRect {
     pub width: ScaledPixel,
     pub height: ScaledPixel,
     pub color: Rgbaf32unorm,
+    pub radii: Corner<ScaledPixel>,
 }
 
 pub struct Scene {

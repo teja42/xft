@@ -1,3 +1,4 @@
+#[derive(Debug, Clone, Copy)]
 pub struct Corner<U: Copy> {
     pub top_left: U,
     pub top_right: U,
