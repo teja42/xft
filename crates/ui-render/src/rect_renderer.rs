@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable, bytes_of};
-use wgpu::util::DeviceExt;
+use wgpu::util::{DeviceExt};
 
 use crate::Scene;
 use ui_math::Rgbaf32unorm;
@@ -15,15 +15,36 @@ pub struct RectInstance {
     pub height: f32,
     pub color: Rgbaf32unorm,
     pub radii: [f32; 4],
+    pub outline_index: u32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct RectOutline {
+    pub color: [Rgbaf32unorm; 4],
+    pub width: [f32; 4],
+}
+
+impl Default for RectOutline {
+    fn default() -> Self {
+        let color = Rgbaf32unorm::TRANSPARENT;
+
+        Self {
+            color: [color, color, color, color],
+            width: [0.0, 0.0, 0.0, 0.0],
+        }
+    }
 }
 
 pub struct RectRenderer {
-    uniform_buffer: wgpu::Buffer,
-    storage_buffer: wgpu::Buffer,
+    op_uniform_buffer: wgpu::Buffer,
+    rect_instances_storage_buffer: wgpu::Buffer,
+    rect_outline_list_storage_buffer: wgpu::Buffer,
     render_pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     bind_group: wgpu::BindGroup,
     rect_instances: Vec<RectInstance>,
+    outline_list: Vec<RectOutline>,
     instance_count: usize,
 }
 
@@ -37,17 +58,22 @@ impl RectRenderer {
     ) -> Self {
         let ortho_projection_matrix = ui_math::Transform2D::ortho(scaled_width, scaled_height);
 
-        let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("rect-renderer-uni-buffer"),
+        let op_uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("rect-renderer-ortho-proj-uni-buffer"),
             contents: bytemuck::bytes_of(&ortho_projection_matrix),
             usage: wgpu::BufferUsages::COPY_DST
                 | wgpu::BufferUsages::VERTEX
                 | wgpu::BufferUsages::UNIFORM,
         });
 
-        let storage_buffer = Self::make_storage_buffer(
+        let rect_instances_storage_buffer = Self::make_storage_buffer(
             device,
             std::mem::size_of::<RectInstance>() as u64 * MAX_INSTANCES,
+        );
+
+        let rect_outline_list_storage_buffer = Self::make_storage_buffer(
+            device,
+            std::mem::size_of::<RectOutline>() as u64 * (MAX_INSTANCES + 1),
         );
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -73,6 +99,16 @@ impl RectRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }
             ],
         });
 
@@ -128,13 +164,16 @@ impl RectRenderer {
             bind_group: Self::make_bind_group(
                 device,
                 &bind_group_layout,
-                &uniform_buffer,
-                &storage_buffer,
+                &op_uniform_buffer,
+                &rect_instances_storage_buffer,
+                &rect_outline_list_storage_buffer,
             ),
             bind_group_layout,
-            storage_buffer,
-            uniform_buffer,
+            rect_instances_storage_buffer,
+            rect_outline_list_storage_buffer,
+            op_uniform_buffer,
             rect_instances: Vec::new(),
+            outline_list: vec![RectOutline::default()],
             instance_count: 0,
         };
 
@@ -150,8 +189,15 @@ impl RectRenderer {
 
     fn upload_storage_buffer(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &Scene) {
         self.rect_instances.clear();
+        self.outline_list.truncate(1);
 
         scene.get_rect_iter().for_each(|sr| {
+            let outline = sr.get_outline();
+            self.outline_list.push(RectOutline {
+                color: [outline.color.top, outline.color.right, outline.color.bottom, outline.color.left],
+                width: [outline.width.top.0, outline.width.right.0, outline.width.bottom.0, outline.width.left.0],
+            });
+        
             let ri = RectInstance {
                 scaled_pos_x: sr.origin.x.into(),
                 scaled_pos_y: sr.origin.y.into(),
@@ -164,6 +210,9 @@ impl RectRenderer {
                     sr.radii.bottom_right.0,
                     sr.radii.bottom_left.0,
                 ],
+                outline_index: (self.outline_list.len() - 1) as u32,
+                // outline_color: [outline.color.top, outline.color.right, outline.color.bottom, outline.color.left],
+                // outline_width: [outline.width.top.0, outline.width.right.0, outline.width.bottom.0, outline.width.left.0],
             };
 
             self.rect_instances.push(ri);
@@ -171,31 +220,59 @@ impl RectRenderer {
 
         let obj_size = self.rect_instances.len() * std::mem::size_of::<RectInstance>();
         let obj_size = obj_size as u64;
-        let buffer_size = self.storage_buffer.size();
+        let buffer_size = self.rect_instances_storage_buffer.size();
 
         if obj_size > buffer_size {
             let new_size = (obj_size as f64 * 1.5).ceil() as u64;
 
-            self.storage_buffer = Self::make_storage_buffer(device, new_size);
+            self.rect_instances_storage_buffer = Self::make_storage_buffer(device, new_size);
             self.bind_group = Self::make_bind_group(
                 device,
                 &self.bind_group_layout,
-                &self.uniform_buffer,
-                &self.storage_buffer,
+                &self.op_uniform_buffer,
+                &self.rect_instances_storage_buffer,
+                &self.rect_outline_list_storage_buffer,
+            );
+        }
+
+        let obj_size = self.outline_list.len() * std::mem::size_of::<RectOutline>();
+        let obj_size = obj_size as u64;
+        let buffer_size = self.rect_outline_list_storage_buffer.size();
+
+        if obj_size > buffer_size {
+            let new_size = (obj_size as f64 * 1.5).ceil() as u64;
+
+            self.rect_outline_list_storage_buffer = Self::make_storage_buffer(device, new_size);
+            self.bind_group = Self::make_bind_group(
+                device,
+                &self.bind_group_layout,
+                &self.op_uniform_buffer,
+                &self.rect_outline_list_storage_buffer,
+                &self.rect_outline_list_storage_buffer,
             );
         }
 
         queue.write_buffer(
-            &self.storage_buffer,
+            &self.rect_instances_storage_buffer,
             0,
             bytemuck::cast_slice(self.rect_instances.as_slice()),
+        );
+
+        queue.write_buffer(
+            &self.rect_outline_list_storage_buffer,
+            0,
+            bytemuck::cast_slice(self.outline_list.as_slice()),
         );
     }
 
     pub fn update_screen_size(&self, queue: &wgpu::Queue, scaled_width: f32, scaled_height: f32) {
         let ortho_projection_matrix = ui_math::Transform2D::ortho(scaled_width, scaled_height);
 
-        queue.write_buffer(&self.uniform_buffer, 0, bytes_of(&ortho_projection_matrix));
+        queue.write_buffer(
+            &self.op_uniform_buffer,
+            0,
+            bytes_of(&ortho_projection_matrix),
+        );
     }
 
     fn make_storage_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
@@ -212,8 +289,9 @@ impl RectRenderer {
     fn make_bind_group(
         device: &wgpu::Device,
         bgl: &wgpu::BindGroupLayout,
-        uniform_buffer: &wgpu::Buffer,
-        storage_buffer: &wgpu::Buffer,
+        op_uniform_buffer: &wgpu::Buffer,
+        rect_instances_storage_buffer: &wgpu::Buffer,
+        rect_outline_list_storage_buffer: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("rect-renderer-bg"),
@@ -221,11 +299,15 @@ impl RectRenderer {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: uniform_buffer.as_entire_binding(),
+                    resource: op_uniform_buffer.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: storage_buffer.as_entire_binding(),
+                    resource: rect_instances_storage_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: rect_outline_list_storage_buffer.as_entire_binding(),
                 },
             ],
         })

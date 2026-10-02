@@ -42,6 +42,7 @@ fn build_scene(_width: f32, height: f32, _t: u64) -> Vec<SceneRect> {
             a: 1.0,
         },
         radii: ui_math::Corner::<ScaledPixel>::uniform(ScaledPixel(20.0)),
+        outline: None,
     });
 
     // rect 2
@@ -64,6 +65,7 @@ fn build_scene(_width: f32, height: f32, _t: u64) -> Vec<SceneRect> {
             ScaledPixel(5.0),
             ScaledPixel(15.0),
         ),
+        outline: None,
     });
 
     rects
