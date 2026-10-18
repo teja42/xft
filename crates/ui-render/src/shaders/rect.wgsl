@@ -1,13 +1,21 @@
-struct OutlineColor {
-    top: vec4f,
-    right: vec4f,
-    bottom: vec4f,
-    left: vec4f,
+struct Outline {
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+    size: f32,
 }
 
-struct Outline {
-    color: OutlineColor,
+struct BorderColor {
+    top_left: vec4f,
+    top_right: vec4f,
+    bottom_right: vec4f,
+    bottom_left: vec4f,
+}
+
+struct Border {
     size: vec4f,
+    color: BorderColor,
 }
 
 struct RectInstance {
@@ -18,6 +26,7 @@ struct RectInstance {
     color: vec4f,
     radii: vec4f,
     outline_index: u32,
+    border_index: u32,
 }
 
 @group(0) @binding(0) var<uniform> ortho_projection_matrix: mat4x4<f32>;
@@ -26,11 +35,11 @@ struct RectInstance {
 
 struct VsOut {
     @builtin(position) pos: vec4f,
-    @location(0) color: vec4f,
+    @location(0) fill_color: vec4f,
     @location(1) @interpolate(flat) radii: vec4f,
-    @location(2) @interpolate(flat) center: vec2f,
-    @location(3) @interpolate(flat) size: vec2f,
-    @location(4) @interpolate(flat) outline_index: u32,
+    @location(3) @interpolate(flat) fill_center: vec2f,
+    @location(4) @interpolate(flat) bounding_box_size: vec2f,
+    @location(5) @interpolate(flat) outline_index: u32,
 }
 
 @vertex
@@ -41,8 +50,8 @@ fn vs_main(
     var rect = rect_instances[ii];
     let outline = outline_list[rect.outline_index];
 
-    rect.width += (outline.size.y + outline.size.w) * 2.0;
-    rect.height += (outline.size.x + outline.size.z) * 2.0;
+    rect.width += outline.size * 2.0;
+    rect.height += outline.size * 2.0;
 
     let vertices = array<vec2f, 4>(
         vec2f(rect.scaled_pos_x, rect.scaled_pos_y), // top-left
@@ -52,19 +61,16 @@ fn vs_main(
     );
     let indices = array<u32, 6>(3, 1, 0, 3, 2, 1);
 
-    var center_x = (rect.scaled_pos_x + (rect.scaled_pos_x + rect.width)) / 2.0;
-    var center_y = (rect.scaled_pos_y + (rect.scaled_pos_y + rect.height)) / 2.0;
-
-    center_x -= (outline.size.y - outline.size.w);
-    center_y -= (outline.size.z - outline.size.x);
+    let fill_center_x = (rect.scaled_pos_x + (rect.scaled_pos_x + rect.width)) / 2.0;
+    let fill_center_y = (rect.scaled_pos_y + (rect.scaled_pos_y + rect.height)) / 2.0;
 
     var out: VsOut;
 
     out.pos = ortho_projection_matrix * vec4f(vertices[indices[vi]], 0.0, 1.0);
-    out.color = rect.color;
+    out.fill_color = rect.color;
     out.radii = rect.radii;
-    out.center = vec2f(center_x, center_y);
-    out.size = vec2f(rect.width, rect.height);
+    out.fill_center = vec2f(fill_center_x, fill_center_y);
+    out.bounding_box_size = vec2f(rect.width, rect.height);
     out.outline_index = rect.outline_index;
 
     return out;
@@ -73,38 +79,54 @@ fn vs_main(
 fn sdf_round_percorner(pixel: vec2f, center: vec2f, half_size: vec2f, radii: vec4f) -> f32 {
     let p = pixel - center;
 
-    let r1 = select(radii.z, radii.x, p.y > 0.0);
-    let r2 = select(radii.w, radii.y, p.y > 0.0);
-    let r = select(r2, r1, p.x > 0.0);
+    let tl = radii.x;
+    let tr = radii.y;
+    let br = radii.z;
+    let bl = radii.w;
+
+    let r1 = select(vec2f(tl, bl), vec2f(tr, br), p.x > 0.0);
+    let r = select(r1.x, r1.y, p.y > 0.0);
 
     let d = abs(p) - (half_size - r);
     let is_corner = d.x > 0.0 && d.y > 0.0;
     return select(max(d.x, d.y), length(d), is_corner) - r;
 }
 
+struct FragmentOutput {
+    @location(0) color: vec4f,
+    @location(1) debug: vec4f,
+}
+
 @fragment
-fn fs_main(in: VsOut) -> @location(0) vec4f {
+fn fs_main(in: VsOut) -> FragmentOutput {
+    var output: FragmentOutput;
+
     let outline = outline_list[in.outline_index];
+    var outline_color = vec4f(outline.r, outline.g, outline.b, outline.a);
+    let outline_center = in.fill_center;
 
-    let outer_half_size = in.size / 2.0;
-    let outer_sdf = sdf_round_percorner(in.pos.xy, in.center, outer_half_size, in.radii);
+    let outline_radii = in.radii + outline.size;
+    let outline_half_size = in.bounding_box_size / 2.0;
+    let outline_sdf = sdf_round_percorner(in.pos.xy, outline_center, outline_half_size, outline_radii);
 
-    let inner_half_size = outer_half_size - vec2f((outline.size.y + outline.size.w)/2.0, (outline.size.x + outline.size.z)/2.0);
-    let inner_sdf = sdf_round_percorner(in.pos.xy, in.center, inner_half_size, in.radii);
+    let fill_half_size = vec2f(
+        in.bounding_box_size.x - (outline.size * 2.0),
+        in.bounding_box_size.y - (outline.size * 2.0),
+    ) / 2.0;
+    let fill_sdf = sdf_round_percorner(in.pos.xy, in.fill_center, fill_half_size, in.radii);
 
-    let outer_aa_width = max(fwidth(outer_sdf), 0.0001);
-    let outer_coverage_bounds = vec2f(-0.5 * outer_aa_width, 0.5 * outer_aa_width);
-    let outer_coverage = 1.0 - smoothstep(outer_coverage_bounds.x, outer_coverage_bounds.y, outer_sdf);
+    var color: vec4f;
 
-    let inner_aa_width = max(fwidth(inner_sdf), 0.0001);
-    let inner_coverage_bounds = vec2f(-0.5 * inner_aa_width, 0.5 * inner_aa_width);
-    let inner_coverage = 1.0 - smoothstep(inner_coverage_bounds.x, inner_coverage_bounds.y, inner_sdf);
+    let fill_coverage = clamp(0.5 - fill_sdf, 0.0, 1.0);
+    let outline_coverage = clamp(0.5 - outline_sdf, 0.0, 1.0);
 
-    // premultiply each layer, then blend between them at the inner edge
-    let fill   = vec4f(in.color.rgb * in.color.a, in.color.a);
-    let border = vec4f(outline.color.top.rgb * outline.color.top.a, outline.color.top.a);
-    let blended = mix(border, fill, inner_coverage);
+    let fill_color = vec4f(in.fill_color.rgb * in.fill_color.a, in.fill_color.a);
+    outline_color = vec4f(outline_color.rgb * outline_color.a, outline_color.a);
 
-    // the outer edge fades the whole thing out
-    return blended * outer_coverage;
+    color = mix(outline_color, fill_color, fill_coverage) * outline_coverage;
+
+    output.color = color;
+    output.debug = vec4f(fill_sdf, fill_coverage, outline_sdf, outline_coverage);
+
+    return output;
 }

@@ -10,18 +10,18 @@ use winit::{
     window::Window,
 };
 
-use ui_math::{Point, Rgbaf32unorm, ScaledPixel, Edge};
+use ui_math::{Point, Rgbaf32unorm, ScaledPixel};
 use ui_render::{
     Profiler, RectRenderer, Scene, SceneRect, SceneRectOuline, TIMESTAMP_BUFFER_SIZE,
     get_required_timestamp_features,
 };
 
 fn build_scene(_width: f32, _height: f32, _t: u64) -> Vec<SceneRect> {
-    let rect_width = 100.0f32;
+    let rect_width = 250.0f32;
     let num_cols = 2.0f32;
     let num_rows = 2.0f32;
     // let rect_height = (height / num_rows).max(rect_width);
-    let rect_height = 50.0f32;
+    let rect_height = 150.0f32;
     let num_instances = num_cols as u32 * num_rows as u32;
 
     info!("num_instances = {}", num_instances);
@@ -31,16 +31,16 @@ fn build_scene(_width: f32, _height: f32, _t: u64) -> Vec<SceneRect> {
     // rect 1
     rects.push(SceneRect {
         origin: Point::new(
-            ScaledPixel(0.0 * rect_width),
-            ScaledPixel(0.0 * rect_height),
+            ScaledPixel(10.0 + rect_width),
+            ScaledPixel(10.0 + rect_height),
         ),
         width: ScaledPixel(rect_width),
         height: ScaledPixel(rect_height),
         color: ui_math::Rgbaf32unorm::from_hex(0x219ebcff),
-        radii: ui_math::Corner::<ScaledPixel>::uniform(ScaledPixel(5.0)),
+        radii: ui_math::Corner::<ScaledPixel>::new(ScaledPixel(25.0), ScaledPixel(10.0), ScaledPixel(100.0), ScaledPixel(50.0)),
         outline: Some(SceneRectOuline{
-            width: Edge::new(ScaledPixel(0.0), ScaledPixel(200.0), ScaledPixel(100.0), ScaledPixel(0.0)),
-            color: Edge::uniform(Rgbaf32unorm::from_hex(0x00_00_00_ff)),
+            size: ScaledPixel(10.0),
+            color: Rgbaf32unorm::from_hex(0x00_00_00_ff),
         }),
     });
 
@@ -54,11 +54,10 @@ fn build_scene(_width: f32, _height: f32, _t: u64) -> Vec<SceneRect> {
         color: ui_math::Rgbaf32unorm::from_hex(0x219ebcff),
         radii: ui_math::Corner::<ScaledPixel>::uniform(ScaledPixel(5.0)),
         outline: Some(SceneRectOuline{
-            width: Edge::new(ScaledPixel(0.0), ScaledPixel(200.0), ScaledPixel(100.0), ScaledPixel(0.0)),
-            color: Edge::uniform(Rgbaf32unorm::from_hex(0x00_00_00_ff)),
+            size: ScaledPixel(20.0),
+            color: Rgbaf32unorm::from_hex(0x00_00_00_ff),
         }),
     });
-
 
     rects
 }
@@ -69,6 +68,7 @@ struct GpuState {
     queue: wgpu::Queue,
     surface: wgpu::Surface<'static>,
     surface_config: wgpu::SurfaceConfiguration,
+    debug_texture: wgpu::Texture,
     rect_renderer: RectRenderer,
 }
 
@@ -133,6 +133,17 @@ impl GpuState {
         };
         surface.configure(&device, &surface_config);
 
+        let debug_texture = device.create_texture(&wgpu::TextureDescriptor{
+            label: Some("debug-texture"),
+            size: wgpu::Extent3d { width: 1280, height: 699, depth_or_array_layers: 1 },
+            view_formats: &[wgpu::TextureFormat::Rgba32Float],
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        });
+
         let rect_renderer = RectRenderer::new(
             &device,
             &queue,
@@ -152,6 +163,7 @@ impl GpuState {
             queue,
             surface,
             surface_config,
+            debug_texture,
             rect_renderer,
         })
     }
@@ -231,6 +243,23 @@ impl GpuState {
                 label: Some("quads-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                        store: wgpu::StoreOp::Store,
+                    },
+                }), Some(wgpu::RenderPassColorAttachment {
+                    view: &self.debug_texture.create_view(&wgpu::TextureViewDescriptor{
+                        label: Some("debug-texture-view"),
+                        format: Some(wgpu::TextureFormat::Rgba32Float),
+                        dimension: Some(wgpu::TextureViewDimension::D2),
+                        usage: Some(wgpu::TextureUsages::RENDER_ATTACHMENT),
+                        aspect: wgpu::TextureAspect::All,
+                        base_array_layer: 0,
+                        base_mip_level: 0,
+                        mip_level_count: Some(1),
+                        array_layer_count: Some(1),
+                    }),
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),

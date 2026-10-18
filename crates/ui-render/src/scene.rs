@@ -1,18 +1,18 @@
 use std::slice::{Iter, IterMut};
 
-use ui_math::{Corner, Edge, Point, Rgbaf32unorm, ScaledPixel};
+use ui_math::{Corner, Point, Rgbaf32unorm, ScaledPixel};
 
 #[derive(Copy, Clone, Debug)]
 pub struct SceneRectOuline {
-    pub color: Edge<Rgbaf32unorm>,
-    pub width: Edge<ScaledPixel>,
+    pub color: Rgbaf32unorm,
+    pub size: ScaledPixel,
 }
 
 impl SceneRectOuline {
     pub fn zero() -> Self {
         Self {
-            color: Edge::uniform(Rgbaf32unorm::TRANSPARENT),
-            width: Edge::uniform(ScaledPixel(0.0)),
+            color: Rgbaf32unorm::TRANSPARENT,
+            size: ScaledPixel(0.0),
         }
     }
 }
@@ -30,6 +30,28 @@ pub struct SceneRect {
 impl SceneRect {
     pub fn get_outline(&self) -> SceneRectOuline {
         self.outline.unwrap_or(SceneRectOuline::zero())
+    }
+
+    pub fn get_clamped_radii(&self) -> [f32; 4] {
+        let mut radii: [f32; 4] = [
+            self.radii.top_left.0,
+            self.radii.top_right.0,
+            self.radii.bottom_right.0,
+            self.radii.bottom_left.0,
+        ];
+
+        // TODO: use logical pixels here. On this device scale factor = 1 so it looks fine for now
+        let max_border_size = f32::min(self.width.0 / 2.0, self.height.0 / 2.0);
+
+        // TODO: instead of only allowing per-corner radius to be less than or equal to max_border_size.
+        // Allow (top_left + bottom_left <= max_border_size) AND (top_right + bottom_right <= max_border_size).
+        // Requires a change to sdf math.
+        radii[0] = f32::min(radii[0], max_border_size);
+        radii[3] = f32::min(radii[3], max_border_size);
+        radii[1] = f32::min(radii[1], max_border_size);
+        radii[2] = f32::min(radii[2], max_border_size);
+
+        radii
     }
 }
 

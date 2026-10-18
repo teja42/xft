@@ -21,8 +21,11 @@ pub struct RectInstance {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub struct RectOutline {
-    pub color: [Rgbaf32unorm; 4],
-    pub width: [f32; 4],
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
+    pub size: f32,
 }
 
 impl Default for RectOutline {
@@ -30,8 +33,11 @@ impl Default for RectOutline {
         let color = Rgbaf32unorm::TRANSPARENT;
 
         Self {
-            color: [color, color, color, color],
-            width: [0.0, 0.0, 0.0, 0.0],
+            r: color.r,
+            g: color.g,
+            b: color.b,
+            a: color.a,
+            size: 0.0,
         }
     }
 }
@@ -152,6 +158,11 @@ impl RectRenderer {
                 targets: &[Some(wgpu::ColorTargetState {
                     format: color_target,
                     blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    // blend: None,
+                    write_mask: wgpu::ColorWrites::all(),
+                }), Some(wgpu::ColorTargetState{
+                    format: wgpu::TextureFormat::Rgba32Float,
+                    blend: None,
                     write_mask: wgpu::ColorWrites::all(),
                 })],
             }),
@@ -194,8 +205,11 @@ impl RectRenderer {
         scene.get_rect_iter().for_each(|sr| {
             let outline = sr.get_outline();
             self.outline_list.push(RectOutline {
-                color: [outline.color.top, outline.color.right, outline.color.bottom, outline.color.left],
-                width: [outline.width.top.0, outline.width.right.0, outline.width.bottom.0, outline.width.left.0],
+                r: outline.color.r,
+                g: outline.color.g,
+                b: outline.color.b,
+                a: outline.color.a,
+                size: outline.size.0,
             });
         
             let ri = RectInstance {
@@ -204,15 +218,8 @@ impl RectRenderer {
                 width: sr.width.into(),
                 height: sr.height.into(),
                 color: sr.color,
-                radii: [
-                    sr.radii.top_left.0,
-                    sr.radii.top_right.0,
-                    sr.radii.bottom_right.0,
-                    sr.radii.bottom_left.0,
-                ],
+                radii: sr.get_clamped_radii(),
                 outline_index: (self.outline_list.len() - 1) as u32,
-                // outline_color: [outline.color.top, outline.color.right, outline.color.bottom, outline.color.left],
-                // outline_width: [outline.width.top.0, outline.width.right.0, outline.width.bottom.0, outline.width.left.0],
             };
 
             self.rect_instances.push(ri);
