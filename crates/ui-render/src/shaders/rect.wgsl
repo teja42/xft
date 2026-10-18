@@ -32,14 +32,15 @@ struct RectInstance {
 @group(0) @binding(0) var<uniform> ortho_projection_matrix: mat4x4<f32>;
 @group(0) @binding(1) var<storage, read> rect_instances: array<RectInstance>;
 @group(0) @binding(2) var<storage, read> outline_list: array<Outline>;
+@group(0) @binding(3) var<storage, read> border_list: array<Border>;
 
 struct VsOut {
     @builtin(position) pos: vec4f,
-    @location(0) fill_color: vec4f,
-    @location(1) @interpolate(flat) radii: vec4f,
-    @location(3) @interpolate(flat) fill_center: vec2f,
+    @location(1) @interpolate(flat) fill_center: vec2f,
+    @location(2) @interpolate(flat) border_center: vec2f,
+    @location(3) @interpolate(flat) outline_center: vec2f,
     @location(4) @interpolate(flat) bounding_box_size: vec2f,
-    @location(5) @interpolate(flat) outline_index: u32,
+    @location(5) @interpolate(flat) instance_index: u32,
 }
 
 @vertex
@@ -49,6 +50,7 @@ fn vs_main(
 ) -> VsOut {
     var rect = rect_instances[ii];
     let outline = outline_list[rect.outline_index];
+    let border = border_list[rect.border_index];
 
     rect.width += outline.size * 2.0;
     rect.height += outline.size * 2.0;
@@ -61,17 +63,23 @@ fn vs_main(
     );
     let indices = array<u32, 6>(3, 1, 0, 3, 2, 1);
 
-    let fill_center_x = (rect.scaled_pos_x + (rect.scaled_pos_x + rect.width)) / 2.0;
-    let fill_center_y = (rect.scaled_pos_y + (rect.scaled_pos_y + rect.height)) / 2.0;
+    let outline_center_x = (rect.scaled_pos_x + (rect.scaled_pos_x + rect.width)) / 2.0;
+    let outline_center_y = (rect.scaled_pos_y + (rect.scaled_pos_y + rect.height)) / 2.0;
+
+    let border_center_x = outline_center_x;
+    let border_center_y = outline_center_y;
+
+    let fill_center_x = outline_center_x - (border.size.y - border.size.w);
+    let fill_center_y = outline_center_y - (border.size.z - border.size.x);
 
     var out: VsOut;
 
     out.pos = ortho_projection_matrix * vec4f(vertices[indices[vi]], 0.0, 1.0);
-    out.fill_color = rect.color;
-    out.radii = rect.radii;
     out.fill_center = vec2f(fill_center_x, fill_center_y);
+    out.border_center = vec2f(border_center_x, border_center_y);
+    out.outline_center = vec2f(outline_center_x, outline_center_y);
     out.bounding_box_size = vec2f(rect.width, rect.height);
-    out.outline_index = rect.outline_index;
+    out.instance_index = ii;
 
     return out;
 }
@@ -101,11 +109,12 @@ struct FragmentOutput {
 fn fs_main(in: VsOut) -> FragmentOutput {
     var output: FragmentOutput;
 
-    let outline = outline_list[in.outline_index];
+    let rect = rect_instances[in.instance_index];
+    let outline = outline_list[rect.outline_index];
     var outline_color = vec4f(outline.r, outline.g, outline.b, outline.a);
     let outline_center = in.fill_center;
 
-    let outline_radii = in.radii + outline.size;
+    let outline_radii = rect.radii + outline.size;
     let outline_half_size = in.bounding_box_size / 2.0;
     let outline_sdf = sdf_round_percorner(in.pos.xy, outline_center, outline_half_size, outline_radii);
 
@@ -113,14 +122,14 @@ fn fs_main(in: VsOut) -> FragmentOutput {
         in.bounding_box_size.x - (outline.size * 2.0),
         in.bounding_box_size.y - (outline.size * 2.0),
     ) / 2.0;
-    let fill_sdf = sdf_round_percorner(in.pos.xy, in.fill_center, fill_half_size, in.radii);
+    let fill_sdf = sdf_round_percorner(in.pos.xy, in.fill_center, fill_half_size, rect.radii);
 
     var color: vec4f;
 
     let fill_coverage = clamp(0.5 - fill_sdf, 0.0, 1.0);
     let outline_coverage = clamp(0.5 - outline_sdf, 0.0, 1.0);
 
-    let fill_color = vec4f(in.fill_color.rgb * in.fill_color.a, in.fill_color.a);
+    let fill_color = vec4f(rect.color.rgb * rect.color.a, rect.color.a);
     outline_color = vec4f(outline_color.rgb * outline_color.a, outline_color.a);
 
     color = mix(outline_color, fill_color, fill_coverage) * outline_coverage;

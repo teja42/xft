@@ -1,11 +1,17 @@
 use std::slice::{Iter, IterMut};
 
-use ui_math::{Corner, Point, Rgbaf32unorm, ScaledPixel};
+use ui_math::{Corner, Edge, Point, Rgbaf32unorm, ScaledPixel};
 
 #[derive(Copy, Clone, Debug)]
 pub struct SceneRectOuline {
     pub color: Rgbaf32unorm,
     pub size: ScaledPixel,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub struct SceneRectBorder {
+    pub size: Edge<ScaledPixel>,
+    pub color: Edge<Rgbaf32unorm>,
 }
 
 impl SceneRectOuline {
@@ -25,13 +31,10 @@ pub struct SceneRect {
     pub color: Rgbaf32unorm,
     pub radii: Corner<ScaledPixel>,
     pub outline: Option<SceneRectOuline>,
+    pub border: Option<SceneRectBorder>,
 }
 
 impl SceneRect {
-    pub fn get_outline(&self) -> SceneRectOuline {
-        self.outline.unwrap_or(SceneRectOuline::zero())
-    }
-
     pub fn get_clamped_radii(&self) -> [f32; 4] {
         let mut radii: [f32; 4] = [
             self.radii.top_left.0,

@@ -46,6 +46,7 @@ fn build_scene(width: f32, height: f32, _t: u64) -> Vec<SceneRect> {
                 },
                 radii: Corner::<ScaledPixel>::uniform(ScaledPixel(10.0)),
                 outline: None,
+                border: None,
             }
         })
         .collect()

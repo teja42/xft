@@ -42,6 +42,7 @@ fn build_scene(_width: f32, _height: f32, _t: u64) -> Vec<SceneRect> {
             size: ScaledPixel(10.0),
             color: Rgbaf32unorm::from_hex(0x00_00_00_ff),
         }),
+        border: None,
     });
 
     rects.push(SceneRect {
@@ -57,6 +58,7 @@ fn build_scene(_width: f32, _height: f32, _t: u64) -> Vec<SceneRect> {
             size: ScaledPixel(20.0),
             color: Rgbaf32unorm::from_hex(0x00_00_00_ff),
         }),
+        border: None,
     });
 
     rects

@@ -16,6 +16,7 @@ pub struct RectInstance {
     pub color: Rgbaf32unorm,
     pub radii: [f32; 4],
     pub outline_index: u32,
+    pub border_index: u32,
 }
 
 #[repr(C)]
@@ -42,15 +43,47 @@ impl Default for RectOutline {
     }
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct RectBorderColor {
+    pub top: Rgbaf32unorm,
+    pub right: Rgbaf32unorm,
+    pub bottom: Rgbaf32unorm,
+    pub left: Rgbaf32unorm,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct RectBorder {
+    pub size: [f32; 4],
+    pub color: RectBorderColor,
+}
+
+impl Default for RectBorder {
+    fn default() -> Self {
+        Self {
+            size: [0.0, 0.0, 0.0, 0.0],
+            color: RectBorderColor {
+                top: Rgbaf32unorm::TRANSPARENT,
+                right: Rgbaf32unorm::TRANSPARENT,
+                bottom: Rgbaf32unorm::TRANSPARENT,
+                left: Rgbaf32unorm::TRANSPARENT,
+            }
+        }
+    }
+}
+
 pub struct RectRenderer {
     op_uniform_buffer: wgpu::Buffer,
     rect_instances_storage_buffer: wgpu::Buffer,
     rect_outline_list_storage_buffer: wgpu::Buffer,
+    rect_border_list_storage_buffer: wgpu::Buffer,
     render_pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     bind_group: wgpu::BindGroup,
     rect_instances: Vec<RectInstance>,
     outline_list: Vec<RectOutline>,
+    border_list: Vec<RectBorder>,
     instance_count: usize,
 }
 
@@ -82,6 +115,11 @@ impl RectRenderer {
             std::mem::size_of::<RectOutline>() as u64 * (MAX_INSTANCES + 1),
         );
 
+        let rect_border_list_storage_buffer = Self::make_storage_buffer(
+            device,
+            std::mem::size_of::<RectBorder>() as u64 * (MAX_INSTANCES + 1),
+        );
+
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("rect-renderer-bgl"),
             entries: &[
@@ -97,7 +135,7 @@ impl RectRenderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
@@ -114,7 +152,17 @@ impl RectRenderer {
                         min_binding_size: None,
                     },
                     count: None,
-                }
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -178,13 +226,16 @@ impl RectRenderer {
                 &op_uniform_buffer,
                 &rect_instances_storage_buffer,
                 &rect_outline_list_storage_buffer,
+                &rect_border_list_storage_buffer,
             ),
             bind_group_layout,
             rect_instances_storage_buffer,
             rect_outline_list_storage_buffer,
+            rect_border_list_storage_buffer,
             op_uniform_buffer,
             rect_instances: Vec::new(),
             outline_list: vec![RectOutline::default()],
+            border_list: vec![RectBorder::default()],
             instance_count: 0,
         };
 
@@ -201,16 +252,40 @@ impl RectRenderer {
     fn upload_storage_buffer(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &Scene) {
         self.rect_instances.clear();
         self.outline_list.truncate(1);
+        self.border_list.truncate(1);
 
         scene.get_rect_iter().for_each(|sr| {
-            let outline = sr.get_outline();
-            self.outline_list.push(RectOutline {
-                r: outline.color.r,
-                g: outline.color.g,
-                b: outline.color.b,
-                a: outline.color.a,
-                size: outline.size.0,
-            });
+            let outline_index: u32 = match sr.outline {
+                None => 0,
+                Some(x) => {
+                    self.outline_list.push(RectOutline {
+                        r: x.color.r,
+                        g: x.color.g,
+                        b: x.color.b,
+                        a: x.color.a,
+                        size: x.size.0,
+                    });
+
+                    (self.outline_list.len() - 1) as u32
+                },
+            };
+
+            let border_index: u32 = match sr.border {
+                None => 0,
+                Some(x) => {
+                    self.border_list.push(RectBorder {
+                        size: [x.size.top.0, x.size.right.0, x.size.bottom.0, x.size.left.0],
+                        color: RectBorderColor {
+                            top: x.color.top,
+                            right: x.color.right,
+                            bottom: x.color.bottom,
+                            left: x.color.left,
+                        }
+                    });
+
+                    (self.border_list.len()  - 1) as u32
+                },
+            };
         
             let ri = RectInstance {
                 scaled_pos_x: sr.origin.x.into(),
@@ -219,7 +294,8 @@ impl RectRenderer {
                 height: sr.height.into(),
                 color: sr.color,
                 radii: sr.get_clamped_radii(),
-                outline_index: (self.outline_list.len() - 1) as u32,
+                outline_index,
+                border_index,
             };
 
             self.rect_instances.push(ri);
@@ -239,6 +315,7 @@ impl RectRenderer {
                 &self.op_uniform_buffer,
                 &self.rect_instances_storage_buffer,
                 &self.rect_outline_list_storage_buffer,
+                &self.rect_border_list_storage_buffer,
             );
         }
 
@@ -254,8 +331,27 @@ impl RectRenderer {
                 device,
                 &self.bind_group_layout,
                 &self.op_uniform_buffer,
+                &self.rect_instances_storage_buffer,
                 &self.rect_outline_list_storage_buffer,
+                &self.rect_border_list_storage_buffer,
+            );
+        }
+
+        let obj_size = self.border_list.len() * std::mem::size_of::<RectOutline>();
+        let obj_size = obj_size as u64;
+        let buffer_size = self.rect_border_list_storage_buffer.size();
+
+        if obj_size > buffer_size {
+            let new_size = (obj_size as f64 * 1.5).ceil() as u64;
+
+            self.rect_border_list_storage_buffer = Self::make_storage_buffer(device, new_size);
+            self.bind_group = Self::make_bind_group(
+                device,
+                &self.bind_group_layout,
+                &self.op_uniform_buffer,
+                &self.rect_instances_storage_buffer,
                 &self.rect_outline_list_storage_buffer,
+                &self.rect_border_list_storage_buffer,
             );
         }
 
@@ -299,6 +395,7 @@ impl RectRenderer {
         op_uniform_buffer: &wgpu::Buffer,
         rect_instances_storage_buffer: &wgpu::Buffer,
         rect_outline_list_storage_buffer: &wgpu::Buffer,
+        rect_border_list_storage_buffer: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("rect-renderer-bg"),
@@ -316,6 +413,10 @@ impl RectRenderer {
                     binding: 2,
                     resource: rect_outline_list_storage_buffer.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: rect_border_list_storage_buffer.as_entire_binding(),
+                }
             ],
         })
     }
