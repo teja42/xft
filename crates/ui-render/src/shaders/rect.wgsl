@@ -6,16 +6,9 @@ struct Outline {
     size: f32,
 }
 
-struct BorderColor {
-    top_left: vec4f,
-    top_right: vec4f,
-    bottom_right: vec4f,
-    bottom_left: vec4f,
-}
-
 struct Border {
     size: vec4f,
-    color: BorderColor,
+    color: vec4f,
 }
 
 struct RectInstance {
@@ -63,8 +56,8 @@ fn vs_main(
     );
     let indices = array<u32, 6>(3, 1, 0, 3, 2, 1);
 
-    let outline_center_x = (rect.scaled_pos_x + (rect.scaled_pos_x + rect.width)) / 2.0;
-    let outline_center_y = (rect.scaled_pos_y + (rect.scaled_pos_y + rect.height)) / 2.0;
+    let outline_center_x = (rect.scaled_pos_x + 0.5 + (rect.scaled_pos_x + rect.width)) * 0.5;
+    let outline_center_y = (rect.scaled_pos_y + 0.5 + (rect.scaled_pos_y + rect.height)) * 0.5;
 
     let border_center_x = outline_center_x;
     let border_center_y = outline_center_y;
@@ -100,6 +93,10 @@ fn sdf_round_percorner(pixel: vec2f, center: vec2f, half_size: vec2f, radii: vec
     return select(max(d.x, d.y), length(d), is_corner) - r;
 }
 
+fn clamp_radii(r: vec4f, half_size: vec2f) -> vec4f {
+    return min(r, vec4f(max(min(half_size.x, half_size.y), 0.0)));
+}
+
 struct FragmentOutput {
     @location(0) color: vec4f,
     @location(1) debug: vec4f,
@@ -110,29 +107,49 @@ fn fs_main(in: VsOut) -> FragmentOutput {
     var output: FragmentOutput;
 
     let rect = rect_instances[in.instance_index];
+    let border = border_list[rect.border_index];
     let outline = outline_list[rect.outline_index];
-    var outline_color = vec4f(outline.r, outline.g, outline.b, outline.a);
-    let outline_center = in.fill_center;
 
-    let outline_radii = rect.radii + outline.size;
-    let outline_half_size = in.bounding_box_size / 2.0;
-    let outline_sdf = sdf_round_percorner(in.pos.xy, outline_center, outline_half_size, outline_radii);
+    var outline_color = vec4f(outline.r, outline.g, outline.b, outline.a);
+    var border_color: vec4f;
+    var fill_color: vec4f;
+
+    let border_radii = vec4f(
+        select(rect.radii.x, rect.radii.x + border.size.x, rect.radii.x != 0),
+        select(rect.radii.y, rect.radii.y + border.size.y, rect.radii.y != 0),
+        select(rect.radii.z, rect.radii.z + border.size.z, rect.radii.z != 0),
+        select(rect.radii.w, rect.radii.w + border.size.w, rect.radii.w != 0),
+    );
+    let border_half_size = (in.bounding_box_size - vec2f(outline.size * 2.0)) * 0.5;
+    let border_sdf = sdf_round_percorner(in.pos.xy, in.border_center, border_half_size, clamp_radii(border_radii, border_half_size));
+
+    let outline_radii = vec4f(
+        rect.radii.x + select(0.0, border.size.x + outline.size, rect.radii.x != 0),
+        select(rect.radii.y, rect.radii.y + border.size.y + outline.size, rect.radii.y != 0),
+        select(rect.radii.z, rect.radii.z + border.size.z + outline.size, rect.radii.z != 0),
+        select(rect.radii.w, rect.radii.w + border.size.w + outline.size, rect.radii.w != 0),
+    );
+    let outline_half_size = in.bounding_box_size * 0.5;
+    let outline_sdf = sdf_round_percorner(in.pos.xy, in.outline_center, outline_half_size, clamp_radii(outline_radii, outline_half_size));
 
     let fill_half_size = vec2f(
-        in.bounding_box_size.x - (outline.size * 2.0),
-        in.bounding_box_size.y - (outline.size * 2.0),
-    ) / 2.0;
-    let fill_sdf = sdf_round_percorner(in.pos.xy, in.fill_center, fill_half_size, rect.radii);
+        in.bounding_box_size.x - ((outline.size * 2.0) + (border.size.y + border.size.w)),
+        in.bounding_box_size.y - ((outline.size * 2.0) + (border.size.x + border.size.z)),
+    ) * 0.5;
+    let fill_sdf = sdf_round_percorner(in.pos.xy, in.fill_center, fill_half_size, clamp_radii(rect.radii, fill_half_size));
 
     var color: vec4f;
 
     let fill_coverage = clamp(0.5 - fill_sdf, 0.0, 1.0);
+    let border_coverage = clamp(0.5 - border_sdf, 0.0, 1.0);
     let outline_coverage = clamp(0.5 - outline_sdf, 0.0, 1.0);
 
-    let fill_color = vec4f(rect.color.rgb * rect.color.a, rect.color.a);
+    fill_color = vec4f(rect.color.rgb * rect.color.a, rect.color.a);
+    border_color = vec4f(border.color.rgb * border.color.a, border.color.a);
     outline_color = vec4f(outline_color.rgb * outline_color.a, outline_color.a);
 
-    color = mix(outline_color, fill_color, fill_coverage) * outline_coverage;
+    color = mix(border_color, fill_color, fill_coverage);
+    color = mix(outline_color, color, border_coverage) * outline_coverage;
 
     output.color = color;
     output.debug = vec4f(fill_sdf, fill_coverage, outline_sdf, outline_coverage);

@@ -45,30 +45,16 @@ impl Default for RectOutline {
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
-pub struct RectBorderColor {
-    pub top: Rgbaf32unorm,
-    pub right: Rgbaf32unorm,
-    pub bottom: Rgbaf32unorm,
-    pub left: Rgbaf32unorm,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub struct RectBorder {
     pub size: [f32; 4],
-    pub color: RectBorderColor,
+    pub color: Rgbaf32unorm,
 }
 
 impl Default for RectBorder {
     fn default() -> Self {
         Self {
             size: [0.0, 0.0, 0.0, 0.0],
-            color: RectBorderColor {
-                top: Rgbaf32unorm::TRANSPARENT,
-                right: Rgbaf32unorm::TRANSPARENT,
-                bottom: Rgbaf32unorm::TRANSPARENT,
-                left: Rgbaf32unorm::TRANSPARENT,
-            }
+            color: Rgbaf32unorm::TRANSPARENT,
         }
     }
 }
@@ -275,12 +261,7 @@ impl RectRenderer {
                 Some(x) => {
                     self.border_list.push(RectBorder {
                         size: [x.size.top.0, x.size.right.0, x.size.bottom.0, x.size.left.0],
-                        color: RectBorderColor {
-                            top: x.color.top,
-                            right: x.color.right,
-                            bottom: x.color.bottom,
-                            left: x.color.left,
-                        }
+                        color: x.color,
                     });
 
                     (self.border_list.len()  - 1) as u32
@@ -293,7 +274,7 @@ impl RectRenderer {
                 width: sr.width.into(),
                 height: sr.height.into(),
                 color: sr.color,
-                radii: sr.get_clamped_radii(),
+                radii: [sr.radii.top_left.0, sr.radii.top_right.0, sr.radii.bottom_right.0, sr.radii.bottom_left.0, ],
                 outline_index,
                 border_index,
             };
@@ -365,6 +346,12 @@ impl RectRenderer {
             &self.rect_outline_list_storage_buffer,
             0,
             bytemuck::cast_slice(self.outline_list.as_slice()),
+        );
+
+        queue.write_buffer(
+            &self.rect_border_list_storage_buffer,
+            0,
+            bytemuck::cast_slice(self.border_list.as_slice()),
         );
     }
 

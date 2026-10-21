@@ -45,22 +45,6 @@ fn build_scene(_width: f32, _height: f32, _t: u64) -> Vec<SceneRect> {
         border: None,
     });
 
-    rects.push(SceneRect {
-        origin: Point::new(
-            ScaledPixel(1.0 * rect_width),
-            ScaledPixel(1.0 * rect_height),
-        ),
-        width: ScaledPixel(rect_width),
-        height: ScaledPixel(rect_height),
-        color: ui_math::Rgbaf32unorm::from_hex(0x219ebcff),
-        radii: ui_math::Corner::<ScaledPixel>::uniform(ScaledPixel(5.0)),
-        outline: Some(SceneRectOuline{
-            size: ScaledPixel(20.0),
-            color: Rgbaf32unorm::from_hex(0x00_00_00_ff),
-        }),
-        border: None,
-    });
-
     rects
 }
 
