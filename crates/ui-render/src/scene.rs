@@ -24,6 +24,20 @@ impl SceneRectOuline {
 }
 
 #[derive(Copy, Clone, Debug)]
+pub struct SceneRectShadowOffset {
+    pub x: ScaledPixel,
+    pub y: ScaledPixel,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub struct SceneRectShadow {
+    pub offset: SceneRectShadowOffset,
+    pub spread: ScaledPixel,
+    pub blur: ScaledPixel,
+    pub color: Rgbaf32unorm,
+}
+
+#[derive(Copy, Clone, Debug)]
 pub struct SceneRect {
     pub origin: Point<ScaledPixel>,
     pub width: ScaledPixel,
@@ -32,6 +46,7 @@ pub struct SceneRect {
     pub radii: Corner<ScaledPixel>,
     pub outline: Option<SceneRectOuline>,
     pub border: Option<SceneRectBorder>,
+    pub outer_shadow: Option<SceneRectShadow>,
 }
 
 pub struct Scene {

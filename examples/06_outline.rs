@@ -43,6 +43,7 @@ fn build_scene(_width: f32, _height: f32, _t: u64) -> Vec<SceneRect> {
             color: Rgbaf32unorm::from_hex(0x00_00_00_ff),
         }),
         border: None,
+        outer_shadow: None,
     });
 
     rects

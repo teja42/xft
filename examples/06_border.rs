@@ -45,6 +45,7 @@ fn build_scene(_width: f32, _height: f32, _t: u64) -> Vec<SceneRect> {
             size: Edge::new(ScaledPixel(10.0), ScaledPixel(10.0), ScaledPixel(10.0), ScaledPixel(10.0)),
             color: Rgbaf32unorm::from_hex(0x023e8a_ff),
         }),
+        outer_shadow: None,
     });
 
     rects

@@ -11,6 +11,13 @@ struct Border {
     color: vec4f,
 }
 
+struct Shadow {
+    offset: vec2f,
+    spread: f32,
+    blur: f32,
+    color: vec4f,
+}
+
 struct RectInstance {
     scaled_pos_x: f32,
     scaled_pos_y: f32,
@@ -20,12 +27,14 @@ struct RectInstance {
     radii: vec4f,
     outline_index: u32,
     border_index: u32,
+    outer_shadow_index: u32,
 }
 
 @group(0) @binding(0) var<uniform> ortho_projection_matrix: mat4x4<f32>;
 @group(0) @binding(1) var<storage, read> rect_instances: array<RectInstance>;
 @group(0) @binding(2) var<storage, read> outline_list: array<Outline>;
 @group(0) @binding(3) var<storage, read> border_list: array<Border>;
+@group(0) @binding(4) var<storage, read> outer_shadow_list: array<Shadow>;
 
 struct VsOut {
     @builtin(position) pos: vec4f,
